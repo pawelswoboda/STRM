@@ -7,7 +7,7 @@ the paper's settings.
 
 ```
 train.py                          both models, all three tasks: data loading, network, training, evaluation
-train_stream.py                   segment-free STRM on Sudoku-Extreme (not in the paper; see below)
+train_stream.py                   segment-free STRM, all three tasks (not in the paper; see below)
 dataset/build_sudoku_dataset.py   Sudoku-Extreme, 1k training puzzles x 1k augmentations
 dataset/build_maze_aug_dataset.py Maze-Hard, 8 dihedral copies per training maze with recomputed labels
 dataset/build_ppbench_dataset.py  PPBench, 6 puzzle types at 10x10, 10 augmentations per training puzzle
@@ -153,6 +153,46 @@ first 10,368 test puzzles it scores:
 
 The checkpoint was chosen by these intermediate evaluations, so the numbers are optimistic. Accuracy of this
 run peaks between steps 10,000 and 15,000 and falls afterwards, so the last checkpoint is not the best one.
+
+### PPBench (and Maze-Hard)
+
+`--task ppbench` and `--task maze` switch to the attention network, the rates (down to 1/13) and the constant
+learning rate of the paper's STRM runs on these tasks. The best PPBench run so far adds four changes, all set
+on the command line:
+
+- **Residual on the first register token** (`--conv-where register`). The residual is taken over the readout
+  channels of register token 0 only, not over the whole state. After training, right answers settle at a
+  residual near 0.001 and wrong ones near 0.01.
+- **Separate thresholds.** The convergence loss puts its decision boundary at 0.010 (`--conv-delta`, with
+  `--conv-kappa 0.002`); puzzles are replaced in training and stopped at inference at 0.003
+  (`--replace-delta`, `--halt-delta`), inside the gap between right and wrong answers. A stop threshold close
+  to `conv_delta` stops too early and costs more than 15 points.
+- **Less noise** (`--noise 0.2`).
+- **Exploration** (`--explore-prob 0.1`). With probability 0.1 a new puzzle is not replaced before a number of
+  calls drawn uniformly from 1 to `max_calls`, so the model also trains on states long after convergence.
+
+```bash
+torchrun --nproc_per_node=2 train_stream.py --task ppbench --data-dir data/ppbench-6type-10x10-aug-10 --seed 0 \
+    --conv-where register --conv-delta 0.010 --conv-kappa 0.002 --replace-delta 0.003 --halt-delta 0.003 \
+    --noise 0.2 --explore-prob 0.1
+```
+
+With `torchrun --nproc_per_node=N` every process runs its share of the micro-steps on its own puzzles and the
+gradients are summed, so the optimizer step is the same as on one GPU (`python train_stream.py ...` with the
+same arguments). The run takes 150,000 steps: 31 hours on two RTX 5090 (22.5 GB each).
+
+Exact accuracy of this run (one seed, EMA weights, 393 test and 61 golden puzzles):
+
+| | 1 trajectory | 4 trajectories |
+|---|---|---|
+| test, final step | 85.5% | 90.8% |
+| test, mean of the evaluations from step 60,000 on | 86.7% | 88.3% |
+| golden, final step | 78.7% | 77.0% |
+
+Inference takes about 145 calls per puzzle with 1 trajectory and 90 per trajectory with 4. For comparison, the
+segmented STRM of the paper (`train.py`) reaches 84.7% on test at its final step in the same setup. The stop
+threshold 0.003 was set from an earlier run and not tuned on this one. The same settings on Maze-Hard and
+Sudoku-Extreme are untested.
 
 ## Credits
 
