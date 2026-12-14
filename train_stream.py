@@ -42,6 +42,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import math
 import os
@@ -369,7 +370,9 @@ def main():
     if world > 1:
         import torch.distributed as dist
         torch.cuda.set_device(int(os.environ.get("LOCAL_RANK", rank)) % torch.cuda.device_count())
-        dist.init_process_group(os.environ.get("DIST_BACKEND", "nccl"))  # gloo: several processes on one GPU (tests)
+        # The other processes wait in all_reduce while process 0 evaluates: the default timeout (10 minutes)
+        # is too short for that. DIST_BACKEND=gloo: several processes on one GPU (tests).
+        dist.init_process_group(os.environ.get("DIST_BACKEND", "nccl"), timeout=datetime.timedelta(days=2))
         assert (cfg.global_batch_size // cfg.micro_batch_size) % world == 0
     device = torch.device("cuda")
     torch.manual_seed(cfg.seed)  # the same initial weights in every process
